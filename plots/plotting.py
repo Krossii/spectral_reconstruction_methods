@@ -765,9 +765,12 @@ class latticedata:
             "MEM linear":"mem_linear",
             "MEM neural":"mem_neural"}"""
         
-        methods = {"Unsupervised learning":"unsupervised"}
+        methods = {
+            "Unsupervised learning":"unsupervised",
+            "HLT":"hlt",
+                   }
 
-        temp = self.set_color_palette_using_keys("Set1",np.arange(9))
+        temp = self.set_color_palette_using_keys("Set1",np.arange(10))
         my_palette = dict()
         my_palette["Gaussian"] = temp[0]
         my_palette["Multipoint"] = temp[1]
@@ -777,6 +780,8 @@ class latticedata:
         my_palette["MEM linear"] = temp[6]
         my_palette["MEM constant 3e-2"] = temp[5]
         my_palette["MEM neural"] = temp[4]
+        my_palette["HLT"] = temp[3]
+        my_palette["bg"] = temp[9]
 
         ax = plt.subplot(111)
 
@@ -814,7 +819,7 @@ class latticedata:
 
         ax = plt.subplot()
 
-        temp = self.set_color_palette_using_keys("Set1",np.arange(9))
+        temp = self.set_color_palette_using_keys("Set1",np.arange(10))
         my_palette = dict()
         my_palette["gauss"] = temp[0]
         my_palette["multi"] = temp[1]
@@ -824,6 +829,8 @@ class latticedata:
         my_palette["mem_quad"] = temp[7]
         my_palette["mem_lin"] = temp[6]
         my_palette["mem_neural"] = temp[4]
+        my_palette["hlt"] = temp[3]
+        my_palette["bg"] = temp[9]
 
         if self.Nt == 16:
             # Gaussian results
@@ -839,6 +846,12 @@ class latticedata:
                 w_vec, rho_vec, rho_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
                 plt.fill_between(Nt*w_vec,rho_vec-rho_err,rho_vec+rho_err,alpha=0.5,color=my_palette["hlt"],edgecolor="black",label=r"HLT (smearing = %.2f)"%epsilon)
             """
+
+            # Backus gilbert results
+            input_file = "../bg/outputs/ ...."
+            if os.path.isfile(input_file):
+                w_vec, rho_vec_bg, rho_err_bg = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
+                plt.fill_between(self.Nt*w_vec,rho_vec_bg-rho_err_bg,rho_vec_bg+rho_err_bg,alpha=0.5,color=my_palette["bg"],edgecolor="black",label="Backus-Gilbert")
 
             # MEM results
             input_file_1e2_const = "../mem/outputs/emconduc_recs/constant_1e-2_prior/RhoOverOmega_finite_T_prior_constant_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
@@ -919,6 +932,18 @@ class latticedata:
                 w_vec, rho_unsupervised, rho_unsupervised_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
                 plt.fill_between(self.Nt*w_vec,rho_unsupervised-rho_unsupervised_err,rho_unsupervised+rho_unsupervised_err,alpha=0.7,color=my_palette["unsup"],edgecolor="black",label=r"Unsupervised learning")
             
+            # Backus gilbert results
+            input_file = "../bg/outputs/ ...."
+            if os.path.isfile(input_file):
+                w_vec, rho_vec_bg, rho_err_bg = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
+                plt.fill_between(self.Nt*w_vec,rho_vec_bg-rho_err_bg,rho_vec_bg+rho_err_bg,alpha=0.5,color=my_palette["bg"],edgecolor="black",label="Backus-Gilbert")
+
+            # HLT results
+            input_file = "../hlt/reconstructions/emconduc_recs/hlt_specf_n0.000_s%.3f_l0.020.data_wilson_emconduc_%i_%i_b5.845_B%i_%s.txt"%(self.epsilon, self.Ns, self.Nt, self.Nb, self.direction)
+            if os.path.isfile(input_file):
+                w_vec, rho_vec, rho_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
+                plt.fill_between(self.Nt*w_vec,rho_vec-rho_err,rho_vec+rho_err,alpha=0.5,color=my_palette["hlt"],edgecolor="black",label=r"HLT (smearing = %.2f)"%self.epsilon)
+
             # Correlator
             input_file = "../dat/data_wilson_emconduc_%i_%i_b5.845_B%i_%s.txt"%(self.Ns,self.Nt,self.Nb,self.direction)
             if os.path.isfile(input_file):
@@ -931,7 +956,7 @@ class latticedata:
         plt.legend(loc="upper left")
         plt.xlabel(r"$\omega/T$")
         plt.ylabel(r"$\rho(\omega)/\omega$")
-        plt.xlim(-2,35)
+        #plt.xlim(-2,35)
         #plt.ylim(0,0.16)
         plt.legend(loc="upper left")
         plt.subplots_adjust(left=0.17,right=0.99,bottom=0.13,top=0.98)
