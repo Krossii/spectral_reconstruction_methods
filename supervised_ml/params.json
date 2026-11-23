@@ -1,32 +1,32 @@
 {
-    "lambda_s": [
+    "lambda_g": [
         0.1
+    ],
+    "lambda_s": [
+        1e-06
     ],
     "lambda_l2": [
-        0.1
+        0.0001
     ],
     "epochs": [
-        1000
+        120
     ],
     "learning_rate": [
-        0.001,
-        1e-06,
-        17000
+        1e-05
     ],
     "errorWeighting": true,
     "saveLossHistory": true,
-    "batch_size": 64,
-    "trainingFile": "./spf_datasets/train_dat_36_500_Rho_0.001_SupervisedNN.dat",
-    "validationFile": "./spf_datasets/val_dat_36_500_Rho_0.001_SupervisedNN.dat",
+    "batch_size": 128,
+    "data_noise": 0.001,
     "eval_model": false,
-    "model_file": "",
+    "model_file": "KadesFC_Nt64_nbw3.keras",
     "omega_min": 0,
-    "omega_max": 5,
+    "omega_max": 2,
     "omega_points": 500,
-    "Nt": 36,
+    "Nt": 64,
     "extractedQuantity": "Rho",
     "FiniteT_kernel": false,
-    "correlatorFile": "../../mock-data-main/zero_T/uncorrelated_data/BW/mock_corr_BW_Nt36_noise4.dat",
+    "correlatorFile": "/work/data/candratschke/mock-data-main/zero_T/uncorrelated_data/BW/mock_corr_BW_Nt64_noise2.dat",
     "xCol": 0,
     "meanCol": 1,
     "errorCol": 2,
@@ -36,7 +36,7 @@
     "verbose": true,
     "outputFile": "",
     "outputDir": "./outputs/",
-    "cluster": false,
-    "clusterpath": "",
-    "networkStructure": "SupervisedNN"
+    "cluster": true,
+    "clusterpath": "/work/home/candratschke/spectral_reconstruction_methods/",
+    "networkStructure": "KadesFC"
 }

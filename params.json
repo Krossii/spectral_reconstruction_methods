@@ -8,13 +8,10 @@
     "errorWeighting": true,
     "width": [32,32,32],
     "saveWeightHistograms": false,
-    "batch_size": 64,
-    "create_data": false,
+    "batch_size": 128,
     "data_noise": 10e-4,
-    "trainingFile": "./spf_datasets/train_dat_36_500_Rho_0.001_SupervisedNN.dat",
-    "validationFile": "./spf_datasets/val_dat_36_500_Rho_0.001_SupervisedNN.dat",
     "eval_model": false,
-    "model_file": "",
+    "model_file": "KadesFC_Nt64_nbw3.keras",
     "optimizer": false,
     "variance": 0.3,
     "lengthscale": 0.4,
@@ -27,7 +24,7 @@
     "lamb": 0,
     "smearing": 0.3,
     "omega_min": 0,
-    "omega_max": 10,
+    "omega_max": 2,
     "omega_points": 500,
     "Nt": 16,
     "extractedQuantity": "RhoOverOmega",
@@ -45,5 +42,5 @@
     "outputFile": "",
     "outputDir": "./outputs/",
     "cluster": false,
-    "clusterpath": ""
+    "clusterpath": "/work/home/candratschke/spectral_reconstruction_methods/"
 }

@@ -1,30 +1,33 @@
 {
-    "networkStructure": "SupervisedNN",
+    "networkStructure": "KadesFC",
     "lambda_s": [
-        0.1
+        1e-06,
+        3.55323189e-05,
+        3.55323189e-05
     ],
     "lambda_l2": [
-        0.1
+        0.0001,
+        6.66754659e-08,
+        6.66754659e-08
     ],
     "epochs": [
-        500
+        80
     ],
     "learning_rate": [
-        0.0001
+        1e-05
     ],
     "errorWeighting": true,
-    "batch_size": 64,
-    "trainingFile": "./spf_datasets/train_dat_36_500_Rho_0.001_SupervisedNN.dat",
-    "validationFile": "./spf_datasets/val_dat_36_500_Rho_0.001_SupervisedNN.dat",
-    "eval_model": false,
-    "model_file": "",
+    "batch_size": 128,
+    "eval_model": true,
+    "model_file": "KadesFC_Nt36_nbw3.keras",
+    "data_noise": 0.001,
     "omega_min": 0,
     "omega_max": 2,
     "omega_points": 500,
     "Nt": 36,
     "extractedQuantity": "Rho",
     "FiniteT_kernel": false,
-    "correlatorFile": "../../mock-data-main/zero_T/uncorrelated_data/BW/mock_corr_BW_Nt36_noise4.dat",
+    "correlatorFile": "/home/Christian/Desktop/mock-data-main/zero_T/uncorrelated_data/BW/mock_corr_BW_Nt36_noise4.dat",
     "xCol": 0,
     "meanCol": 1,
     "errorCol": 2,
