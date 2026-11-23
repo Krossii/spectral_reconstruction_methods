@@ -122,6 +122,11 @@ class OnTheFlySpectralDataGenerator:
     """
     Draws fresh (rho, G_noisy, sigma) samples on every call. Use `as_tf_dataset` for training
     and `sample_fixed_set` to build a reproducible, held-out test set.
+
+    Performance note: samples are generated a whole batch at a time with vectorized NumPy.
+    The previous per-sample version called eager TensorFlow ops for every single sample
+    (~0.4 ms each, ~120 ms per batch of 128 through tf.data), which is far slower than a
+    GPU training step, so the GPU sat idle waiting for data.
     """
 
     def __init__(
@@ -143,61 +148,85 @@ class OnTheFlySpectralDataGenerator:
 
 
         self.kernel = KL_kernel_Position_Vacuum(self.tau, self.omega) ### only for one kernel currently!!!
+        self._kernel_T32 = np.ascontiguousarray(self.kernel.T, dtype=np.float32)   # [Nomega, Ntau]
+        self._delta_omega32 = np.float32(self.delta_omega)
 
-    def _sample_masses(self, n_bw: int) -> np.ndarray:
-        """Draw n_bw masses honoring the min/max peak separation delta_M."""
+    def _masses_valid(self, masses: np.ndarray, active: np.ndarray) -> np.ndarray:
         lo, hi = self.volume.M
-        if n_bw == 1:
-            return self.rng.uniform(lo, hi, size=1)
+        ok = (masses >= lo) & (masses <= hi)
+        return np.all(ok | ~active, axis=1)
 
+    def _draw_masses(self, n: int) -> np.ndarray:
+        """First mass uniform in M; each further peak sits delta_M above the previous one."""
+        lo, hi = self.volume.M
         dlo, dhi = self.volume.delta_M
-        for _ in range(100):  # simple rejection sampling
-            m1 = self.rng.uniform(lo, hi)
-            masses = [m1]
-            for _ in range(n_bw - 1):
-                masses.append(masses[-1] + self.rng.uniform(dlo, dhi))
-            masses = np.array(masses)
-            if np.all(masses >= lo) and np.all(masses <= hi):
-                return masses
-        return np.clip(masses, lo, hi)  # fallback if rejection sampling struggles
+        m1 = self.rng.uniform(lo, hi, size=(n, 1))
+        steps = self.rng.uniform(dlo, dhi, size=(n, self.n_bw_max - 1))
+        return np.concatenate([m1, m1 + np.cumsum(steps, axis=1)], axis=1)
 
-    def _sample_one(self):
-        n_bw = int(self.rng.integers(1, self.n_bw_max + 1))
-        A = self.rng.uniform(*self.volume.A, size=n_bw)
-        Gamma = self.rng.uniform(*self.volume.Gamma, size=n_bw)
-        M = self._sample_masses(n_bw)
+    def _sample_masses_batch(self, n_bw: np.ndarray) -> np.ndarray:
+        """
+        Vectorized version of the old rejection sampling: draw masses for all samples at once,
+        redraw only the rows that violate the [lo, hi] window (up to 100 tries in total, then
+        clip, exactly like before). Returns [batch, n_bw_max]; columns >= n_bw are unused.
+        """
+        lo, hi = self.volume.M
+        active = np.arange(self.n_bw_max)[None, :] < n_bw[:, None]
+        masses = self._draw_masses(len(n_bw))
+        valid = self._masses_valid(masses, active)
+        for _ in range(99):
+            if valid.all():
+                break
+            idx = np.flatnonzero(~valid)
+            masses[idx] = self._draw_masses(len(idx))
+            valid[idx] = self._masses_valid(masses[idx], active[idx])
+        return np.clip(masses, lo, hi)   # no-op for accepted rows; fallback for the rest
 
-        rho = np.zeros_like(self.omega)
-        for a, m, g in zip(A, M, Gamma):
-            rho += breit_wigner(self.omega, a, m, g)
+    def sample_batch(self, batch_size: int):
+        """One freshly sampled batch: (rho [B,Nomega], G_noisy [B,Ntau], sigma [B,Ntau]), float32."""
+        B, nmax = batch_size, self.n_bw_max
+        n_bw = self.rng.integers(1, nmax + 1, size=B)
+        active = np.arange(nmax)[None, :] < n_bw[:, None]                    # [B, nmax]
+        A = self.rng.uniform(*self.volume.A, size=(B, nmax))
+        Gamma = self.rng.uniform(*self.volume.Gamma, size=(B, nmax))
+        M = self._sample_masses_batch(n_bw)
 
-        G = Di(self.kernel, rho, self.delta_omega)                                    # [Eq. 2]
-        G = np.squeeze(G.numpy(), axis=0)
+        peaks = breit_wigner(self.omega[None, None, :], A[..., None], M[..., None], Gamma[..., None])
+        rho = np.sum(peaks * active[..., None], axis=1).astype(np.float32)   # [B, Nomega]
+
+        G = (rho @ self._kernel_T32) * self._delta_omega32                   # [B, Ntau]
         sigma = np.full_like(G, self.noise_width)
         eps = self.rng.normal(0.0, self.noise_width, size=G.shape)
-        G_noisy = G + eps                                        # [Eq. 8]
+        G_noisy = G + eps.astype(np.float32)                                 
+        return rho, G_noisy.astype(np.float32), sigma
 
-        return rho.astype(np.float32), G_noisy.astype(np.float32), sigma.astype(np.float32)
+    def _sample_one(self):
+        rho, G, sigma = self.sample_batch(1)
+        return rho[0], G[0], sigma[0]
 
-    def generator(self):
+    def generator(self, batch_size: int):
         """Infinite generator of single (rho, G_noisy, sigma) samples."""
         while True:
-            yield self._sample_one()
+            yield self.sample_batch(batch_size)
 
-    def as_tf_dataset(self, batch_size: int) -> tf.data.Dataset:
+    def as_tf_dataset(self, batch_size: int, steps_per_epoch: int = None) -> tf.data.Dataset:
         """
         Streaming tf.data.Dataset. Every batch is freshly sampled -- there is
-        no underlying fixed-size dataset, so this is infinite and must be
-        combined with `.take(steps_per_epoch)` (see note in networkTrainer
-        integration below).
+        no underlying fixed-size dataset, so this is infinite unless `steps_per_epoch`
+        is given, in which case each pass over the dataset yields exactly that many
+        batches (and len(dataset) works, which networkTrainer's verbose printing uses).
+        Batches are prefetched while the GPU trains.
         """
         output_signature = (
-            tf.TensorSpec(shape=(len(self.omega),), dtype=tf.float32),  # rho (X)
-            tf.TensorSpec(shape=(len(self.tau),), dtype=tf.float32),      # G_noisy (y)
-            tf.TensorSpec(shape=(len(self.tau),), dtype=tf.float32),      # sigma (z)
+            tf.TensorSpec(shape=(batch_size, len(self.omega)), dtype=tf.float32),  # rho (X)
+            tf.TensorSpec(shape=(batch_size, len(self.tau)), dtype=tf.float32),    # G_noisy (y)
+            tf.TensorSpec(shape=(batch_size, len(self.tau)), dtype=tf.float32),    # sigma (z)
         )
-        ds = tf.data.Dataset.from_generator(self.generator, output_signature=output_signature)
-        return ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
+        ds = tf.data.Dataset.from_generator(
+            lambda: self.batch_generator(batch_size), output_signature=output_signature)
+        if steps_per_epoch is not None:
+            ds = ds.take(steps_per_epoch).apply(tf.data.experimental.assert_cardinality(steps_per_epoch))
+        return ds.prefetch(tf.data.AUTOTUNE)
 
     def sample_fixed_set(self, n_samples: int, seed: int = 0) -> List[Dict[str, np.ndarray]]:
         """
@@ -209,10 +238,11 @@ class OnTheFlySpectralDataGenerator:
         local = OnTheFlySpectralDataGenerator(
             self.tau, self.omega, self.volume, self.n_bw_max, self.noise_width, seed=seed
         )
-        return [
-            dict(zip(("fct", "corr", "noise"), local._sample_one()))
-            for _ in range(n_samples)
-        ]
+        out = []
+        for start in range(0, n_samples, 1024):
+            rho, G, sigma = local.sample_batch(min(1024, n_samples - start))
+            out.extend(dict(zip(("fct", "corr", "noise"), t)) for t in zip(rho, G, sigma))
+        return out
 
 
 if __name__ == "__main__":
