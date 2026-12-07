@@ -263,7 +263,7 @@ class networkTrainer:
             total_loss_value = self.train_step(corr=corr, err=err, rho_true = rho_true)
             train_losses.append(total_loss_value)
             if verbose and step % 50 == 0:
-                print(f'Batch {step}/{steps_per_epoch}', flush=True)
+                print(f'Batch {step}/{steps_per_epoch} Loss: {total_loss_value}', flush=True)
         return train_losses
 
     def train(
