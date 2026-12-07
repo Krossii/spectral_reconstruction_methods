@@ -757,19 +757,22 @@ class latticedata:
 
         plot_name = plt.figure("compare electric conductivities")
 
-        """methods = {
-            "Gaussian":"gaussian",
-            "Multipoint":"multipoint",
-            "Unsupervised learning":"unsupervised", 
-            "MEM constant 1e-2":"mem_constant_1e-2", 
-            "MEM constant 3e-2":"mem_constant_3e-2",
-            "MEM quadratic":"mem_quadratic", 
-            "MEM linear":"mem_linear",
-            "MEM neural":"mem_neural"}"""
-        
-        methods = {"Unsupervised learning":"unsupervised"}
+        if self.Nt == 16:
+            methods = {
+                "Gaussian":"gaussian",
+                "Backus Gilbert":"bg",
+                "MEM linear":"mem_linear",
+                "MEM neural":"mem_neural",
+                "Unsupervised learning":"unsupervised", 
+                "HLT":"hlt",
+                "Multipoint":"multipoint",}
 
-        temp = self.set_color_palette_using_keys("Set1",np.arange(9))
+        if self.Nt == 36:        
+            methods = {
+                "Unsupervised learning":"unsupervised",
+                    }
+
+        temp = self.set_color_palette_using_keys("Set1",np.arange(10))
         my_palette = dict()
         my_palette["Gaussian"] = temp[0]
         my_palette["Multipoint"] = temp[1]
@@ -779,30 +782,54 @@ class latticedata:
         my_palette["MEM linear"] = temp[6]
         my_palette["MEM constant 3e-2"] = temp[5]
         my_palette["MEM neural"] = temp[4]
+        my_palette["HLT"] = temp[3]
+        my_palette["Backus Gilbert"] = temp[9]
 
         ax = plt.subplot(111)
 
         for m in methods.keys():
-            input_file = "../dat/zero_T_reconstructions/%s/econduct_B_%s.dat"%(methods[m],self.direction)
+            if self.Nt == 16:
+                input_file = "../dat/finite_T_reconstructions/%s/econduct_B_%s.dat"%(methods[m],self.direction)
+            if self.Nt == 36:
+                input_file = "../dat/zero_T_reconstructions/%s/econduct_B_%s.dat"%(methods[m],self.direction)
             if os.path.isfile(input_file):
                 B_vec, conduct_vec, conduct_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
 
-                fac = 1./conduct_vec[0]
-
-                B_vec = 6*np.pi*B_vec*self.Nt**2/self.Ns**2
+                if self.Nt == 16:
+                    fac = 1./conduct_vec[0]
+                if self.Nt == 36:
+                    fac = 1.
+                
+                if self.Nt == 16:
+                    B_vec = 6*np.pi*B_vec*self.Nt**2/self.Ns**2
+                if self.Nt == 36:
+                    lattice_spacing = 0.12
+                    B_vec = 6*np.pi*B_vec/self.Ns**2 *1/(lattice_spacing**2)
+                
+                """conduct_vec = conduct_vec - conduct_vec[0]
+                conduct_err = np.sqrt(conduct_err**2 + conduct_err[0]**2)"""
                 conduct_vec = fac * conduct_vec
                 conduct_err = fac * conduct_err
 
                 plt.errorbar(B_vec[1:],conduct_vec[1:],yerr=conduct_err[1:],fmt="s",capsize=4,color=my_palette[m],label="%s"%m)
 
-        #plt.text(0.5, 0.5, "PRELIMINARY", color="green", alpha=0.15,transform=ax.transAxes, fontsize=26,horizontalalignment="center")
+        if self.Nt == 36:
+            plt.text(0.5, 0.5, "PRELIMINARY", color="green", alpha=0.15,transform=ax.transAxes, fontsize=26,horizontalalignment="center")
 
         #plt.title(r"$48^3\times16$",x=0.15,y=0.58,horizontalalignment="center")
         plt.legend(loc="upper left")
-        plt.xlabel("$eB/T^2$")
-        plt.ylabel("$\sigma_%s(B)/\sigma_%s(B=0)$"%(self.direction,self.direction))
-        #plt.xlim(0,27)
-        #plt.ylim(0,5)
+        if self.Nt == 16:
+            plt.xlabel("$eB/T^2$")
+            plt.ylabel("$\sigma_%s(B)/\sigma_%s(B=0)$"%(self.direction,self.direction))
+            plt.xlim(0,27)
+            plt.ylim(0,5)
+        if self.Nt == 36:
+            plt.xlabel("$eB/a^2$")
+            plt.ylabel("$\sigma_%s(B)$"%(self.direction))
+            #plt.xlim(0,27)
+            plt.ylim(0,0.05)
+        
+
         plt.legend(loc="upper left")
         plt.subplots_adjust(left=0.17,right=0.99,bottom=0.13,top=0.98)
 
@@ -816,16 +843,18 @@ class latticedata:
 
         ax = plt.subplot()
 
-        temp = self.set_color_palette_using_keys("Set1",np.arange(9))
+        temp = self.set_color_palette_using_keys("Set1",np.arange(10))
         my_palette = dict()
         my_palette["gauss"] = temp[0]
         my_palette["multi"] = temp[1]
         my_palette["unsup"] = temp[2]
-        my_palette["mem_const_1e-2"] = temp[8]
+        """my_palette["mem_const_1e-2"] = temp[8]
         my_palette["mem_const_3e-2"] = temp[5]
-        my_palette["mem_quad"] = temp[7]
+        my_palette["mem_quad"] = temp[7]"""
         my_palette["mem_lin"] = temp[6]
         my_palette["mem_neural"] = temp[4]
+        my_palette["hlt"] = temp[3]
+        my_palette["bg"] = temp[9]
 
         if self.Nt == 16:
             # Gaussian results
@@ -834,23 +863,28 @@ class latticedata:
                 w_vec, rho_gaussian, rho_gaussian_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
                 plt.fill_between(self.Nt*w_vec,rho_gaussian-rho_gaussian_err,rho_gaussian+rho_gaussian_err,alpha=0.5,color=my_palette["gauss"],edgecolor="black",label="Gaussian")
 
-            # HLT results
-            """
-            input_file = "data/hlt/hlt_specf_eps%.2f.data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(epsilon,Nb,direction)
+            """if self.direction == "z":
+                # HLT results
+                input_file = "../hlt/reconstructions/emconduc_recs/hlt_specf_eps%.2f.data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.epsilon,self.Nb,self.direction)
+                if os.path.isfile(input_file):
+                    w_vec, rho_vec, rho_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
+                    plt.fill_between(self.Nt*w_vec,rho_vec-rho_err,rho_vec+rho_err,alpha=0.5,color=my_palette["hlt"],edgecolor="black",label=r"HLT (smearing = %.2f)"%self.epsilon)"""
+
+            # Backus gilbert results
+            input_file = "../bg/outputs/rho_over_w/%i_%i/B%i_%s/KL_w/rho_ll0.1.txt"%(self.Ns, self.Nt, self.Nb, self.direction)
             if os.path.isfile(input_file):
-                w_vec, rho_vec, rho_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
-                plt.fill_between(Nt*w_vec,rho_vec-rho_err,rho_vec+rho_err,alpha=0.5,color=my_palette["hlt"],edgecolor="black",label=r"HLT (smearing = %.2f)"%epsilon)
-            """
+                w_vec, rho_vec_bg, rho_err_bg = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
+                plt.fill_between(self.Nt*w_vec,rho_vec_bg-rho_err_bg,rho_vec_bg+rho_err_bg,alpha=0.5,color=my_palette["bg"],edgecolor="black",label="Backus-Gilbert")
 
             # MEM results
-            input_file_1e2_const = "../mem/outputs/emconduc_recs/constant_1e-2_prior/RhoOverOmega_finite_T_prior_constant_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
-            input_file_3e2_const = "../mem/outputs/emconduc_recs/constant_3e-2_prior/RhoOverOmega_finite_T_prior_constant_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
-            input_file_quad = "../mem/outputs/emconduc_recs/quadratic_prior/RhoOverOmega_finite_T_prior_quadratic_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
+            #input_file_1e2_const = "../mem/outputs/emconduc_recs/constant_1e-2_prior/RhoOverOmega_finite_T_prior_constant_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
+            #input_file_3e2_const = "../mem/outputs/emconduc_recs/constant_3e-2_prior/RhoOverOmega_finite_T_prior_constant_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
+            #input_file_quad = "../mem/outputs/emconduc_recs/quadratic_prior/RhoOverOmega_finite_T_prior_quadratic_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
             input_file_lin = "../mem/outputs/emconduc_recs/linear_prior/RhoOverOmega_finite_T_prior_linear_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
             input_file_neural = "../mem/outputs/emconduc_recs/neural_prior/RhoOverOmega_finite_T_prior_file_data_wilson_emconduc_48_16_b6.872_B%i_%s.txt"%(self.Nb,self.direction)
             
             # MEM const 1e-2 results        
-            if os.path.isfile(input_file_1e2_const):
+            """if os.path.isfile(input_file_1e2_const):
                 w_vec, rho_vec, rho_err = np.loadtxt(input_file_1e2_const,usecols=(0,1,2),unpack=True)
                 w_mem = w_vec[w_vec <= 1.879]
                 rho_mem_1e2 = rho_vec[:len(w_mem)]
@@ -871,7 +905,7 @@ class latticedata:
                 w_mem_quad = w_vec[w_vec <= 1.879]
                 rho_mem_quad = rho_vec[:len(w_mem_quad)]
                 rho_err_mem_quad = rho_err[:len(w_mem_quad)]
-                plt.fill_between(self.Nt*w_mem_quad,rho_mem_quad-rho_err_mem_quad,rho_mem_quad+rho_err_mem_quad,alpha=0.5,color=my_palette["mem_quad"],edgecolor="black",label="MEM quadratic prior")
+                plt.fill_between(self.Nt*w_mem_quad,rho_mem_quad-rho_err_mem_quad,rho_mem_quad+rho_err_mem_quad,alpha=0.5,color=my_palette["mem_quad"],edgecolor="black",label="MEM quadratic prior")"""
 
             # MEM linear results
             if os.path.isfile(input_file_lin):
@@ -919,8 +953,21 @@ class latticedata:
             input_file = "../neuralFit/outputs/emconduc_recs/mem_priors/%ix%i/RhoOverOmega_data_wilson_emconduc_%i_%i_b5.845_B%i_%s.txt"%(self.Ns, self.Nt, self.Ns, self.Nt, self.Nb, self.direction)
             if os.path.isfile(input_file):
                 w_vec, rho_unsupervised, rho_unsupervised_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
-                plt.fill_between(self.Nt*w_vec,rho_unsupervised-rho_unsupervised_err,rho_unsupervised+rho_unsupervised_err,alpha=0.7,color=my_palette["unsup"],edgecolor="black",label=r"Unsupervised learning")
+                T = 0.19732698 / (36 * 0.12) # temperature in GeV
+                plt.fill_between(self.Nt*w_vec*T,rho_unsupervised-rho_unsupervised_err,rho_unsupervised+rho_unsupervised_err,alpha=0.7,color=my_palette["unsup"],edgecolor="black",label=r"Unsupervised learning")
             
+            """# Backus gilbert results
+            input_file = "../bg/outputs/rho_over_w/%i_%i/B%i_%s/KL_w/rho_ll0.1.txt"%(self.Ns, self.Nt, self.Nb, self.direction)
+            if os.path.isfile(input_file):
+                w_vec, rho_vec_bg, rho_err_bg = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
+                plt.fill_between(self.Nt*w_vec,rho_vec_bg-rho_err_bg,rho_vec_bg+rho_err_bg,alpha=0.5,color=my_palette["bg"],edgecolor="black",label="Backus-Gilbert")
+
+            # HLT results
+            input_file = "../hlt/reconstructions/emconduc_recs/hlt_specf_n0.000_s%.3f_l0.020.data_wilson_emconduc_%i_%i_b5.845_B%i_%s.txt"%(self.epsilon, self.Ns, self.Nt, self.Nb, self.direction)
+            if os.path.isfile(input_file):
+                w_vec, rho_vec, rho_err = np.loadtxt(input_file,usecols=(0,1,2),unpack=True)
+                plt.fill_between(self.Nt*w_vec,rho_vec-rho_err,rho_vec+rho_err,alpha=0.5,color=my_palette["hlt"],edgecolor="black",label=r"HLT (smearing = %.2f)"%self.epsilon)"""
+
             # Correlator
             input_file = "../dat/data_wilson_emconduc_%i_%i_b5.845_B%i_%s.txt"%(self.Ns,self.Nt,self.Nb,self.direction)
             if os.path.isfile(input_file):
@@ -928,13 +975,19 @@ class latticedata:
                 corr_sum = sum(corr)
         
 
-        #plt.text(0.5, 0.5, "PRELIMINARY", color="green", alpha=0.15,transform=ax.transAxes, fontsize=26,horizontalalignment="center")
+        if self.Nt == 36:
+            plt.text(0.5, 0.5, "PRELIMINARY", color="green", alpha=0.15,transform=ax.transAxes, fontsize=26,horizontalalignment="center")
         #plt.title(r"$48^3\times16$",x=0.15,y=0.62,horizontalalignment="center")
         plt.legend(loc="upper left")
-        plt.xlabel(r"$\omega/T$")
         plt.ylabel(r"$\rho(\omega)/\omega$")
-        plt.xlim(-2,35)
-        #plt.ylim(0,0.16)
+        if self.Nt == 16:
+            plt.xlabel(r"$\omega/T$")
+            plt.xlim(-2,35)
+            plt.ylim(0,0.16)
+        if self.Nt == 36:
+            plt.xlabel(r"$\omega [GeV]$")
+            plt.xlim(-0.1,5.1)
+        
         plt.legend(loc="upper left")
         plt.subplots_adjust(left=0.17,right=0.99,bottom=0.13,top=0.98)
         plt.savefig("spec_func_variousmethods_%s_%i_%i.jpg"%(self.direction, self.Ns, self.Nt),dpi=500)
@@ -1006,7 +1059,7 @@ def main():
     lattice_data = False
 
     if lattice_data:
-        latdat = latticedata(6, "z", 0.4, 24, 36)
+        latdat = latticedata(6, "x", 0.4, 24, 36)
         latdat.initialize_my_color_setup(0.6)
 
         latdat.compare_elec_conduct_different_methods()

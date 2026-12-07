@@ -92,106 +92,6 @@ def Di(
     dis = dis * delomega  # Multiply by delomega
     return dis
 
-class KadesFC(
-        tf.keras.Model
-        ):
-    def __init__(
-            self, 
-            num_output_nodes: int, 
-            **kwargs
-            ):
-        super(KadesFC, self).__init__(**kwargs)
-        self.num_output_nodes = num_output_nodes
-        self.relu1 = tf.keras.layers.Activation('relu')
-        self.fc1 = tf.keras.layers.Dense(6700)  
-        self.relu2 = tf.keras.layers.Activation('relu')
-        self.fc2 = tf.keras.layers.Dense(12168) 
-        self.relu3 = tf.keras.layers.Activation('relu')
-        self.fc3 = tf.keras.layers.Dense(1024) 
-        self.relu4 = tf.keras.layers.Activation('relu')
-        self.fc4 = tf.keras.layers.Dense(num_output_nodes)
-        self.softplus = tf.keras.layers.Activation('softplus')
-
-    def call(
-            self, 
-            inputs: tf.Tensor
-            ) -> tf.Tensor:
-        x = self.relu1(inputs)
-        x = self.fc1(x)
-        x = self.relu2(x)
-        x = self.fc2(x)
-        x = self.relu3(x)
-        x = self.fc3(x)
-        x = self.relu4(x)
-        x = self.fc4(x)
-        x = self.softplus(x)
-        return x
-
-    def get_config(
-            self
-            ):
-        config = super(KadesFC, self).get_config()
-        config.update({"num_output_nodes": self.num_output_nodes})
-        return config
-    
-    @classmethod
-    def from_config(
-            cls, 
-            config
-            ):
-        num_output_nodes = config.pop('num_output_nodes')
-        return cls(num_output_nodes=num_output_nodes, **config)
-
-class KadesConv(
-        tf.keras.Model
-        ):
-    def __init__(
-            self,
-            num_output_nodes: int, 
-            **kwargs
-            ):
-        super(KadesConv, self).__init__(**kwargs)
-        self.num_output_nodes = num_output_nodes
-        # Conv layer 1
-        self.hidden_layer1 = tf.keras.layers.Conv1D(64, 10, padding = 'same', activation = 'relu')
-        # Conv layer 2
-        self.hidden_layer2 = tf.keras.layers.Conv1D(256, 5, padding = 'same', activation = 'relu')
-        # Flatten to manage the dimensions
-        self.flatten_layer = tf.keras.layers.Flatten()
-        # Squared hidden layer 
-        self.hidden_layer3 = tf.keras.layers.Dense(4096, activation = 'relu')
-        # Layer 4
-        self.hidden_layer4 = tf.keras.layers.Dense(1024, activation = 'relu')
-        # Output layer
-        self.output_layer = tf.keras.layers.Dense(num_output_nodes, activation = 'softplus')
-
-    def call(
-            self, 
-            inputs: tf.Tensor
-            ) -> tf.Tensor:
-        inputs = tf.expand_dims(inputs, axis =-1)
-        x = self.hidden_layer1(inputs)
-        x = self.hidden_layer2(x)
-        x = self.flatten_layer(x)
-        x = self.hidden_layer3(x)
-        x = self.hidden_layer4(x)
-        return self.output_layer(x)
-    
-    def get_config(
-            self
-            ):
-        config = super(KadesConv, self).get_config()
-        config.update({"num_output_nodes": self.num_output_nodes})
-        return config
-    
-    @classmethod
-    def from_config(
-            cls, 
-            config
-            ):
-        num_output_nodes = config.pop('num_output_nodes')
-        return cls(num_output_nodes=num_output_nodes, **config)
-
 class SupervisedNN(
     tf.keras.Model
     ):
@@ -331,7 +231,6 @@ class networkTrainer:
        self.model = model
        self.optimizer = optimizer
        self.loss_calculator = loss_calculator
-       self.fig, (self.ax1, self.ax2) = plt.subplots(1, 2, figsize=(12,4))
 
     @tf.function()
     def train_step(
@@ -477,12 +376,7 @@ class supervisedFit:
         kernel = self.initKernel(extractedQuantity, finiteT_kernel, Nt, x, omega)
         del_omega = omega[1] - omega[0]
         errorWeight = error if self.errorWeighting else np.ones(len(x))
-        if self.networkStructure == "SupervisedNN":
-            model = load_model(model_file, custom_objects = {'SupervisedNN': SupervisedNN, 'LossCalculator': LossCalculator})
-        if self.networkStructure == "KadesFC":
-            model = load_model(model_file, custom_objects = {'KadesFC': KadesFC, 'LossCalculator': LossCalculator})
-        if self.networkStructure == "KadesConv":
-            model = load_model(model_file, custom_objects = {'KadesConv': KadesConv, 'LossCalculator': LossCalculator})
+        model = load_model(model_file, custom_objects = {'SupervisedNN': SupervisedNN, 'LossCalculator': LossCalculator})
         correlator = tf.reshape(correlator, (1,len(correlator)))
 
         lossCalc = LossCalculator(
@@ -510,12 +404,13 @@ class supervisedFit:
             data_noise: float = 1e-3,
             extractedQuantity: str = "RhoOverOmega", 
             verbose: bool = True,
-            samples_per_epoch: int = 6 * 10**5,
+            samples_per_epoch: int = 4 * 10**5,
             data_seed=None,
             return_eval: bool = False,
-            save_test_plots: bool = True
+            force_reinit: bool = False
             ) -> Tuple[np.ndarray, np.ndarray]:
 
+        @tf.function(reduce_retracing=True)
         def eval_on_test_set(model, loss_calc, test_set):
             fct = np.stack([s["fct"] for s in test_set]).astype(np.float32)
             corr = np.stack([s["corr"] for s in test_set]).astype(np.float32)
@@ -523,14 +418,6 @@ class supervisedFit:
 
             rho_pred = model(corr)
             total_loss_value = loss_calc.total_loss(rho=rho_pred, y_true=corr, err=noise, rho_true=fct)
-            if save_test_plots:
-                for i in range(int(len(test_set)//100)):
-                    plt.figure()
-                    plt.plot(rho_pred[i], label="Loss = {:.6f}".format(total_loss_value.numpy()))
-                    plt.plot(fct[i], label="True")
-                    plt.legend()
-                    plt.savefig(f"test_set_comparison_{i}.png")
-                    plt.close()
             return total_loss_value
 
 
@@ -540,11 +427,7 @@ class supervisedFit:
         
         if self.networkStructure == "SupervisedNN":
             model = SupervisedNN(num_output_nodes=len(omega))
-        if self.networkStructure == "KadesFC":
-            model = KadesFC(num_output_nodes=len(omega))
-        if self.networkStructure == "KadesConv":
-            model = KadesConv(num_output_nodes=len(omega))
-        if self.networkStructure != "SupervisedNN" and self.networkStructure != "KadesFC" and self.networkStructure != "KadesConv":
+        if self.networkStructure != "SupervisedNN":
             raise ValueError("Invalid choice of network")
         
 
@@ -622,11 +505,33 @@ class supervisedFit:
         checkpoint_dir = os.path.join(os.getcwd(), checkpoint_name)
         manager = tf.train.CheckpointManager(ckpt, checkpoint_dir, max_to_keep=3)
 
-        if manager.latest_checkpoint:
+        # Path to signature file stored alongside checkpoints to enable
+        # automatic detection of incompatible configurations.
+        sig_file = os.path.join(checkpoint_dir, "checkpoint_signature.json")
+        restore_allowed = True
+        if os.path.exists(sig_file):
+            try:
+                with open(sig_file, 'r') as f:
+                    saved_sig = json.load(f)
+                diffs = []
+                for k in ("epochs","data_noise","errorWeighting","data_seed","samples_per_epoch","batch_size","learning_rate","finiteT_kernel","networkStructure", "extractedQuantity","Nt", "lambda_g", "lambda_s", "lambda_l2", "omega_shape"):
+                    if saved_sig.get(k) != checkpoint_signature.get(k):
+                        diffs.append((k, saved_sig.get(k), checkpoint_signature.get(k)))
+                if diffs:
+                    restore_allowed = False
+                    print(f"Checkpoint signature mismatch, skipping restore. Differences: {diffs}", flush=True)
+            except Exception as e:
+                print(f"Unable to read checkpoint signature: {e}; will attempt restore.", flush=True)
+
+        if manager.latest_checkpoint and not force_reinit and restore_allowed:
             ckpt.restore(manager.latest_checkpoint).assert_existing_objects_matched()
             print("Restored from {}".format(manager.latest_checkpoint), flush=True)
         else:
-            print("Initializing from scratch.", flush=True)
+            if manager.latest_checkpoint and (force_reinit or not restore_allowed):
+                reason = "force_reinit=True" if force_reinit else "signature mismatch"
+                print(f"Found checkpoint but {reason} — skipping restore.", flush=True)
+            else:
+                print("Initializing from scratch.", flush=True)
 
         completed_epochs = int(checkpoint_step.numpy())
         scheduled_epochs = 0
@@ -649,6 +554,20 @@ class supervisedFit:
             training_loss_history.extend(t_loss_history_tmp)
             checkpoint_step.assign_add(epochs_to_train)
             save_path = manager.save()
+            # Save the signature next to the checkpoints so future runs can
+            # detect whether the saved checkpoints match the current config.
+            try:
+                os.makedirs(checkpoint_dir, exist_ok=True)
+                with open(sig_file, 'w') as f:
+                    def _conv(o):
+                        if hasattr(o, 'tolist'):
+                            return o.tolist()
+                        if isinstance(o, tuple):
+                            return list(o)
+                        return o
+                    json.dump({k: _conv(v) for k, v in checkpoint_signature.items()}, f, sort_keys=True)
+            except Exception as e:
+                print(f"Warning: failed to write checkpoint signature: {e}", flush=True)
             if verbose:
                 print("Saved checkpoint for step {}: {}".format(int(checkpoint_step), save_path), flush=True)
             scheduled_epochs = scheduled_epochs_end
@@ -1016,7 +935,7 @@ def main(
 
 
 paramsDefaultDict = {
-    #choice of SupervisedNN, KadesFC, UnsupervisedNN, Gaussian, MEM
+    #choice of SupervisedNN, UnsupervisedNN, Gaussian, MEM
     "networkStructure": "SupervisedNN",
     #NetworkParams (Ai specrec)
     "lambda_g": [1e-2],

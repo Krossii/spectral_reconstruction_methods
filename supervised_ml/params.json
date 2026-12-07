@@ -23,7 +23,7 @@
     "omega_min": 0,
     "omega_max": 2,
     "omega_points": 500,
-    "Nt": 36,
+    "Nt": 64,
     "extractedQuantity": "Rho",
     "FiniteT_kernel": false,
     "correlatorFile": "/mnt/c/Users/chris/Desktop/mock-data-main/zero_T/uncorrelated_data/BW/mock_corr_BW_Nt36_noise2.dat",

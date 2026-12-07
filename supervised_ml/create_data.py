@@ -331,7 +331,7 @@ class create_datset:
                     #normed_rho = rho
                     corr = self.get_corr(self.w, self.tau, rho)
                     noisy_corr, sigma = self.noise(corr)
-                    if np.any(np.isnan(rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(noise)):
+                    if np.any(np.isnan(rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(sigma)):
                         print("Nan value in single peaked BW")
                     one_dat.append({
                         'fct': rho,
@@ -361,7 +361,7 @@ class create_datset:
                         print(A[i][:], M[j][:], G[k][:])
                     corr = self.get_corr(self.w, self.tau, normed_rho)
                     noisy_corr, sigma = self.noise(corr)
-                    if np.any(np.isnan(normed_rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(noise)):
+                    if np.any(np.isnan(normed_rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(sigma)):
                         print("Nan value in double peaked BW")
                     mult_dat.append({
                         'fct': normed_rho,
@@ -386,7 +386,7 @@ class create_datset:
                 normed_rho = rho/normalizing_fac
                 corr = self.get_corr(self.w, self.tau, normed_rho)
                 noisy_corr, sigma = self.noise(corr)
-                if np.any(np.isnan(normed_rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(noise)):
+                if np.any(np.isnan(normed_rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(sigma)):
                     print("Nan value in gaussian non zero")
                 dat.append({
                     'fct': normed_rho,
@@ -411,7 +411,7 @@ class create_datset:
                 normed_rho = rho/normalizing_fac
                 corr = self.get_corr(self.w, self.tau, normed_rho)
                 noisy_corr, sigma = self.noise(corr)
-                if np.any(np.isnan(normed_rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(noise)):
+                if np.any(np.isnan(normed_rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(sigma)):
                     print("Nan value in step function")
                 dat.append({
                     'fct': normed_rho,
@@ -436,7 +436,7 @@ class create_datset:
                 normed_rho = rho/normalizing_fac
                 corr = self.get_corr(self.w, self.tau, normed_rho)
                 noisy_corr, sigma = self.noise(corr)
-                if np.any(np.isnan(normed_rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(noise)):
+                if np.any(np.isnan(normed_rho)) or np.any(np.isnan(corr)) or np.any(np.isnan(sigma)):
                     print("Nan value in peak function")                
                 dat.append({
                     'fct': normed_rho,
