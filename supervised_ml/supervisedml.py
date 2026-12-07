@@ -260,18 +260,6 @@ class networkTrainer:
         batches = dat.take(steps_per_epoch) if hasattr(dat, "take") else itertools.islice(dat, steps_per_epoch)
 
         for step, (rho_true, corr, err) in enumerate(batches):
-            if step == 0 and not self.debug_plot_saved:
-                rho_pred=self.model(corr)[0]
-                tau = np.arange(len(corr[:][0]))
-                self.ax1.cla()
-                self.ax1.plot(rho_true[0])
-                self.ax1.plot(rho_pred)
-                self.ax2.cla()
-                self.ax2.scatter(tau, corr[:][0], marker='x')
-                self.ax2.scatter(tau, Di(self.loss_calculator.kernel, rho_pred, self.loss_calculator.delomega), marker='o')
-                self.ax2.set_yscale('log')
-                self.fig.savefig("debug.png")
-                self.debug_plot_saved = True
             total_loss_value = self.train_step(corr=corr, err=err, rho_true = rho_true)
             train_losses.append(total_loss_value)
             if verbose and step % 50 == 0:

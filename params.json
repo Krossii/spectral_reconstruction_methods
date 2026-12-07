@@ -26,11 +26,11 @@
     "omega_min": 0,
     "omega_max": 2,
     "omega_points": 500,
-    "Nt": 16,
+    "Nt": 36,
     "extractedQuantity": "RhoOverOmega",
-    "FiniteT_kernel": true,
+    "FiniteT_kernel": false,
     "multiFit": false,
-    "correlatorFile": "/mnt/c/Users/chris/Desktop/mock-data-main/zero_T/uncorrelated_data/BW/mock_corr_BW_Nt36_noise2.dat",
+    "correlatorFile": "/work/data/candratschke/mock-data-main/zero_T/uncorrelated_data/BW/mock_corr_BW_Nt36_noise3.dat",
     "xCol": 0,
     "meanCol": 1,
     "errorCol": 2,
@@ -41,6 +41,6 @@
     "verbose": true,
     "outputFile": "",
     "outputDir": "./outputs/",
-    "cluster": false,
+    "cluster": true,
     "clusterpath": "/work/home/candratschke/spectral_reconstruction_methods/"
 }
