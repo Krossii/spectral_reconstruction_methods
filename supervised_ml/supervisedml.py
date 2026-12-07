@@ -6,9 +6,12 @@ print(tf.__version__, flush=True)
 from tensorflow import keras
 from tensorflow.keras.models import load_model
 from dataclasses import dataclass, field
+import matplotlib
+matplotlib.use('Agg')  # Use a non-interactive backend for matplotlib
 import matplotlib.pyplot as plt
 
 import numpy as np
+import itertools
 import json
 import argparse
 import hashlib
@@ -32,10 +35,13 @@ def KL_kernel_Momentum(
 
 def KL_kernel_Position_Vacuum(
         Position, 
-        Omega
+        Omega,
+        Nt=None
         ):
+    if Nt is None:
+        Nt = len(Position)
     Position = Position[:, np.newaxis]  # Reshape Position as column to allow broadcasting
-    ker = np.exp(-Omega * np.abs(Position)) + np.exp(-Omega*(len(Position)-Position))
+    ker = np.exp(-Omega * np.abs(Position)) + np.exp(-Omega*(Nt-Position))
     return ker
 
 def KL_kernel_Position_FiniteT(
@@ -43,15 +49,13 @@ def KL_kernel_Position_FiniteT(
         Omega,
         T
         ):
+    Nt = 1/T
     Position = Position[:, np.newaxis]  # Reshape Position as column to allow broadcasting
-    with np.errstate(divide='ignore'):
-        ker = np.cosh(Omega * (Position-1/(2*T))) / np.sinh(Omega/2/T)
-
-        # set all entries in ker to 1 where Position is modulo 1/T and the entry is nan, because of numerical instability for large Omega
-        ker[np.isnan(ker) & (Position % (1/T) == 0)] = 1
-        #set all other nan entries to 0
-        ker[np.isnan(ker)] = 0
+    with np.errstate(divide='ignore', invalid='ignore'):
+        ker = (np.exp(-Omega*Position) + np.exp(-Omega*(Nt-Position))) / (-np.expm1(-Omega*Nt))
+    ker[:, Omega==0] = 0
     return ker
+
 
 def KL_kernel_Omega(
         KL,
@@ -105,7 +109,7 @@ class SupervisedNN(
         # Layer 3
         self.hidden_layer3 = tf.keras.layers.Dense(1024, activation = 'relu')
         # Output layer
-        self.output_layer = tf.keras.layers.Dense(num_output_nodes, activation = 'relu')
+        self.output_layer = tf.keras.layers.Dense(num_output_nodes, activation = 'softplus')
 
     def call(
             self, 
@@ -216,6 +220,8 @@ class LossCalculator:
         return total_loss_value #[main_loss, rho_loss, self.lambda_s*smooth_loss, self.lambda_l2*l2_loss] 
 
 class networkTrainer:
+    debug_plot_saved = False
+
     def __init__(
             self, 
             model: tf.keras.Model, 
@@ -251,11 +257,25 @@ class networkTrainer:
         train_losses = []
         steps_per_epoch = samples_per_epoch // batch_size
 
-        for step, (rho_true, corr, err) in enumerate(dat.take(steps_per_epoch)):
+        batches = dat.take(steps_per_epoch) if hasattr(dat, "take") else itertools.islice(dat, steps_per_epoch)
+
+        for step, (rho_true, corr, err) in enumerate(batches):
+            if step == 0 and not self.debug_plot_saved:
+                rho_pred=self.model(corr)[0]
+                tau = np.arange(len(corr[:][0]))
+                self.ax1.cla()
+                self.ax1.plot(rho_true[0])
+                self.ax1.plot(rho_pred)
+                self.ax2.cla()
+                self.ax2.scatter(tau, corr[:][0], marker='x')
+                self.ax2.scatter(tau, Di(self.loss_calculator.kernel, rho_pred, self.loss_calculator.delomega), marker='o')
+                self.ax2.set_yscale('log')
+                self.fig.savefig("debug.png")
+                self.debug_plot_saved = True
             total_loss_value = self.train_step(corr=corr, err=err, rho_true = rho_true)
-            train_losses.append(total_loss_value.numpy())
+            train_losses.append(total_loss_value)
             if verbose and step % 50 == 0:
-                print(f'Batch {step}/{steps_per_epoch}, Loss: {total_loss_value}', flush=True)
+                print(f'Batch {step}/{steps_per_epoch}', flush=True)
         return train_losses
 
     def train(
@@ -333,11 +353,11 @@ class supervisedFit:
         if extractedQuantity=="RhoOverOmega" and finiteT_kernel:
             kernel=KL_kernel_Omega(KL_kernel_Position_FiniteT,x,omega,args=(1/Nt,))
         elif extractedQuantity=="RhoOverOmega" and finiteT_kernel==False:
-            kernel=KL_kernel_Omega(KL_kernel_Position_Vacuum,x,omega)
+            kernel=KL_kernel_Omega(lambda xx, om: KL_kernel_Position_Vacuum(xx, om, Nt),x,omega)
         elif extractedQuantity=="Rho" and finiteT_kernel:
             kernel=KL_kernel_Position_FiniteT(x,omega,1/Nt)
         elif extractedQuantity=="Rho" and finiteT_kernel==False:
-            kernel=KL_kernel_Position_Vacuum(x,omega)
+            kernel=KL_kernel_Position_Vacuum(x,omega,Nt)
         else:
             raise ValueError("Invalid choice spectral function target")
         return kernel
@@ -431,9 +451,11 @@ class supervisedFit:
         root_seed = np.random.SeedSequence(data_seed)
         train_seed, test_seed = root_seed.spawn(2)
         n_bw_max = 3
-        gen = OnTheFlySpectralDataGenerator(x, omega, volume=VOL_O, n_bw_max=n_bw_max,
-                                            noise_width=data_noise, seed=train_seed)
-        train_dat = gen.as_tf_dataset(batch_size=self.batch_size)
+        gen = OnTheFlySpectralDataGenerator(Nt, omega, volume=VOL_O, n_bw_max=n_bw_max,
+                                            noise_level=data_noise, kernel_type = int(finiteT_kernel),
+                                            tau=x, rho_over_omega=(extractedQuantity=="RhoOverOmega"),
+                                            seed=train_seed)
+        train_dat = gen.batches(self.batch_size)
 
         test_set = gen.sample_fixed_set(n_samples = 1000, seed=test_seed)
 
@@ -840,6 +862,16 @@ class FitRunner:
         with open(outputFile + '.json', 'w') as f:
             json.dump(params, f, indent=4)
 
+def str2bool(v):
+    if isinstance(v, bool):
+        return v
+    if v.lower() in ("true", "1", "yes", "y"):
+        return True
+    if v.lower() in ("false", "0", "no", "n"):
+        return False
+    raise argparse.ArgumentTypeError(f"Boolean value expected, got '{v}'")
+
+
 def initializeArgumentParser(
         paramsDefaultDict: dict
         ) -> argparse.ArgumentParser:
@@ -857,6 +889,8 @@ def initializeArgumentParser(
     
     for name, default in paramsDefaultDict.items():
         typeArg=type(default)
+        if typeArg==bool:
+            typeArg=str2bool
         typeString=typeArg.__name__
         if typeArg==list:
             nargsArg='+'
@@ -892,7 +926,7 @@ def main(
     mean = results[0]
     if len(results)>1:
         samples = results[1:]
-        error = fitRunner.calculate_mean_error(samples,mean,parameterHandler.get_params()["errormethod"])
+        error = fitRunner.calculate_mean_error(mean,samples,parameterHandler.get_params()["errormethod"])
     else:
         samples = None
         error = None
