@@ -210,14 +210,23 @@ class LossCalculator:
         computation of all of the loss functions relevant for the supervised architecture. total loss is combined of loss on the correlator,
         loss on the spectral function, smoothness loss and l2 regularization.
         """
+        return tf.reduce_sum(self.loss_components(rho, y_true, err, y_pred, rho_true))
+    
+    def loss_components(
+            self,
+            rho: tf.Tensor,
+            y_true: tf.Tensor,
+            err: tf.Tensor,
+            y_pred: tf.Tensor = None,
+            rho_true: tf.Tensor = None
+            ) -> List[tf.Tensor]:
         if y_pred is None:
             y_pred = Di(self.kernel, rho, self.delomega)
         main_loss = self.custom_loss(y_pred, err, y_true)
         smooth_loss = self.smoothness_loss(rho)
         l2_loss = self.l2_regularization()
-        rho_loss = self.rho_loss(rho, rho_true) if rho_true is not None else 0.0
-        total_loss_value = rho_loss + self.lambda_g * main_loss + self.lambda_s * smooth_loss + self.lambda_l2 * l2_loss
-        return total_loss_value #[main_loss, rho_loss, self.lambda_s*smooth_loss, self.lambda_l2*l2_loss] 
+        rho_loss = self.rho_loss(rho, rho_true) if rho_true is not None else tf.constant(0.0)
+        return tf.stack([rho_loss, self.lambda_g * main_loss, self.lambda_s * smooth_loss, self.lambda_l2 * l2_loss])
 
 class networkTrainer:
     debug_plot_saved = False
@@ -241,11 +250,12 @@ class networkTrainer:
             ) -> Tuple[tf.Tensor, List[tf.Tensor]]:
         with tf.GradientTape() as tape:
             rho_pred = self.model(corr)
-            total_loss_value = self.loss_calculator.total_loss(rho=rho_pred, y_true=corr, err=err, rho_true=rho_true)
+            components = self.loss_calculator.loss_components(rho=rho_pred, y_true=corr, err=err, rho_true=rho_true)
+            total_loss_value = tf.reduce_sum(components)
         # Compute gradients and update weights
         gradients = tape.gradient(total_loss_value, self.model.trainable_weights)
         self.optimizer.apply_gradients(zip(gradients, self.model.trainable_weights))    
-        return total_loss_value
+        return total_loss_value, components
 
     def trainloop(
             self, 
@@ -255,15 +265,22 @@ class networkTrainer:
             batch_size: int = 128,
             ):
         train_losses = []
+        component_history = []
         steps_per_epoch = samples_per_epoch // batch_size
 
         batches = dat.take(steps_per_epoch) if hasattr(dat, "take") else itertools.islice(dat, steps_per_epoch)
 
         for step, (rho_true, corr, err) in enumerate(batches):
-            total_loss_value = self.train_step(corr=corr, err=err, rho_true = rho_true)
+            total_loss_value, components = self.train_step(corr=corr, err=err, rho_true = rho_true)
             train_losses.append(total_loss_value)
+            component_history.append(components)
             if verbose and step % 50 == 0:
                 print(f'Batch {step}/{steps_per_epoch} Loss: {total_loss_value}', flush=True)
+        c = tf.reduce_mean(tf.stack(component_history), axis=0).numpy()
+        self.last_epoch_components = c
+        if verbose:
+            print(f'  epoch mean: total {c.sum():.4f} | rho-MSE {c[0]:.4f} | lambda_g*chi2 {c[1]:.4f} '
+                  f'| lambda_s*smooth {c[2]:.2e} | lambda_l2*L2 {c[3]:.4f}', flush=True)
         return train_losses
 
     def train(
@@ -398,7 +415,6 @@ class supervisedFit:
             force_reinit: bool = False
             ) -> Tuple[np.ndarray, np.ndarray]:
 
-        @tf.function(reduce_retracing=True)
         def eval_on_test_set(model, loss_calc, test_set):
             fct = np.stack([s["fct"] for s in test_set]).astype(np.float32)
             corr = np.stack([s["corr"] for s in test_set]).astype(np.float32)
