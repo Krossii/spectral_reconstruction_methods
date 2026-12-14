@@ -18,7 +18,7 @@ import hashlib
 import time
 import pprint
 
-from typing import List, Tuple, Callable
+from typing import List, Tuple, Callable, Dict
 
 from train_data_creation import OnTheFlySpectralDataGenerator, VOL_O
 print("Finished imports", flush=True)
@@ -228,6 +228,8 @@ class LossCalculator:
         rho_loss = self.rho_loss(rho, rho_true) if rho_true is not None else tf.constant(0.0)
         return tf.stack([rho_loss, self.lambda_g * main_loss, self.lambda_s * smooth_loss, self.lambda_l2 * l2_loss])
 
+N_TRAIN_LOSS_COLUMNS = 5
+
 class networkTrainer:
     debug_plot_saved = False
 
@@ -334,6 +336,120 @@ class networkParameters:
         if not all(isinstance(item, int) for item in self.epochs):
             raise ValueError("All entries in epochs must be integers.")
 
+def plot_network_performance(
+        model,
+        kernel,
+        del_omega: float,
+        omega: np.ndarray,
+        x: np.ndarray,
+        test_set: List[Dict[str, np.ndarray]],
+        extractedQuantity: str = "RhoOverOmega",
+        file_prefix: str = "performance",
+        percentiles: Tuple[float, ...] = (10, 50, 90, 99),
+    ) -> List[str]:
+    """
+    Plots of the trained network on the held-out test set (written to the working directory).
+
+    <file_prefix>_examples.png : for a few test spectra, chosen at the given percentiles of the
+        per-sample rho-MSE:
+          left   - true spectral function vs network prediction
+          middle - the noisy input correlator (with errors), the correlator of the true spectrum and
+                   the correlator reconstructed from the network prediction (same forward model as the loss)
+          right  - pull (G[rho_pred] - G_input)/sigma per tau; for a perfect reconstruction this is
+                   noise-like with |pull| ~ 1, dots show the same quantity for the true spectrum
+    <file_prefix>_summary.png  : distribution of the per-sample rho-MSE and chi^2 per tau over the whole test set.
+    Returns the list of written files.
+    """
+    fct = np.stack([s["fct"] for s in test_set]).astype(np.float32)
+    corr = np.stack([s["corr"] for s in test_set]).astype(np.float32)
+    noise = np.stack([s["noise"] for s in test_set]).astype(np.float32)
+    sigma = np.where(noise > 0, noise, np.nan)
+
+    rho_pred = np.asarray(model(corr))
+    G_pred = Di(kernel, rho_pred, del_omega).numpy()
+    G_true = Di(kernel, fct, del_omega).numpy()
+    mse = np.mean(np.square(rho_pred - fct), axis=1)
+    pull_pred = (G_pred - corr) / sigma
+    pull_true = (G_true - corr) / sigma
+    chi2 = pull_pred**2
+
+    rho_label = r"$\rho(\omega)/\omega$" if extractedQuantity == "RhoOverOmega" else r"$\rho(\omega)$"
+    C_TRUE, C_PRED, C_DATA = "#1f2937", "#e4572e", "#6b7280"
+    rc = {"font.size": 11, "axes.titlesize": 11.5, "axes.labelsize": 11, "legend.fontsize": 9.5,
+          "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "grid.alpha": 0.25,
+          "grid.linewidth": 0.6, "legend.frameon": False}
+    written = []
+
+    with plt.rc_context(rc):
+        # --------------------- figure 1: individual examples ---------------------
+        order = np.argsort(mse)
+        picks = [int(order[int(round(p/100.0 * (len(order)-1)))]) for p in percentiles]
+        n = len(picks)
+        w_hi = omega[0]
+        for i in picks:
+            visible = np.maximum(fct[i], rho_pred[i]) > 0.01 * fct[i].max()
+            w_hi = max(w_hi, omega[np.nonzero(visible)[0][-1]] if visible.any() else omega[-1])
+        w_hi = min(omega[-1], max(1.15 * w_hi, 0.1 * omega[-1]))
+        fig = plt.figure(figsize =(16.5, 3.5*n), constrained_layout=True)
+        gs = fig.add_gridpec(n, 3, width_ratios=[1.25,1.25,1.0])
+        for row, (p,i) in enumerate(zip(percentiles, picks)):
+            case = "median case" if p == 50 else f"{p:g}th percentile of rho-MSE"
+            ax = fig.add_subplot(gs[row, 0])
+            ax.fill_between(omega, fct[i], color = C_TRUE, alpha=0.1)
+            ax.plot(omega, fct[i], color = C_TRUE, lw =1.9, label = "true")
+            ax.plot(omega, rho_pred[i], color=C_PRED, lw=1.9, ls="--", label="network")
+            ax.set_xlim(omega[0], w_hi); ax.set_ylim(bottom=0)
+            ax.set_ylabel(rho_label)
+            ax.set_title(f"{case}  (rho-MSE = {mse[i]:.3g})", loc="left")
+            if row == n - 1: ax.set_xlabel(r"$\omega$")
+            if row == 0: ax.legend(loc="upper right")
+
+            ax = fig.add_subplot(gs[row, 1])
+            ax.errorbar(x, corr[i], yerr=sigma[i], fmt="o", ms=3.5, color=C_DATA, ecolor=C_DATA,
+                        elinewidth=1.0, capsize=2, label="noisy input G")
+            ax.plot(x, G_true[i], color=C_TRUE, lw=1.9, label=r"$G[\rho_{true}]$")
+            ax.plot(x, G_pred[i], color=C_PRED, lw=1.9, ls="--", label=r"$G[\rho_{network}]$")
+            ax.set_yscale("log"); ax.set_ylabel(r"$G(\tau)$")
+            ax.set_title("correlator", loc="left")
+            if row == n - 1: ax.set_xlabel(r"$\tau$")
+            if row == 0: ax.legend(loc="upper center")
+
+            ax = fig.add_subplot(gs[row, 2])
+            ax.axhspan(-1, 1, color=C_DATA, alpha=0.15, lw=0)
+            ax.bar(x, pull_pred[i], width=0.8, color=C_PRED, alpha=0.85, label="network")
+            ax.plot(x, pull_true[i], "o", ms=3.2, color=C_TRUE, label="true spectrum")
+            lim = 3.5
+            if np.isfinite(pull_pred[i]).any():
+                lim = max(3.5, min(1.15 * np.nanmax(np.abs(pull_pred[i])), 20.0))
+            ax.set_ylim(-lim, lim); ax.axhline(0, color="k", lw=0.8)
+            ax.set_ylabel(r"$(G[\rho]-G)/\sigma$")
+            ax.set_title(f"data consistency  (chi2/Nt = {np.nanmean(chi2[i]):.2f})", loc="left")
+            if row == n - 1: ax.set_xlabel(r"$\tau$")
+            if row == 0: ax.legend(loc="best", ncol=2)
+        fig.suptitle("Network performance on held-out test spectra", fontsize=14, fontweight="bold")
+        f1 = f"{file_prefix}_examples.png"
+        fig.savefig(f1, dpi=160, bbox_inches="tight"); plt.close(fig); written.append(f1)
+
+        # ---------------- figure 2: whole-test-set summary ----------------
+        fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 4.2), constrained_layout=True)
+        bins = np.logspace(np.log10(max(mse.min(), 1e-12)), np.log10(mse.max()), 40)
+        a1.hist(mse, bins=bins, color=C_PRED, alpha=0.85)
+        a1.axvline(np.median(mse), color=C_TRUE, lw=1.8, label=f"median {np.median(mse):.3g}")
+        a1.axvline(mse.mean(), color=C_TRUE, lw=1.8, ls="--", label=f"mean {mse.mean():.3g}")
+        a1.set_xscale("log"); a1.set_xlabel("per-sample rho-MSE"); a1.set_ylabel("number of test spectra")
+        a1.set_title(f"error distribution  (N = {len(mse)})", loc="left"); a1.legend()
+
+        a2.plot(x, np.nanmean(chi2, axis=0), "o-", color=C_PRED, ms=4, label="mean over samples")
+        a2.plot(x, np.nanmedian(chi2, axis=0), "s-", color=C_TRUE, ms=4, label="median over samples")
+        a2.axhline(1.0, color=C_DATA, ls="--", lw=1.4, label="ideal reconstruction (~1)")
+        a2.set_yscale("log"); a2.set_xlabel(r"$\tau$"); a2.set_ylabel(r"$\chi^2(\tau)$")
+        a2.set_title("data consistency of the network output", loc="left"); a2.legend()
+        f2 = f"{file_prefix}_summary.png"
+        fig.savefig(f2, dpi=160, bbox_inches="tight"); plt.close(fig); written.append(f2)
+    return written
+
+
+
 class supervisedFit:
     def __init__(
             self,networkParameters:networkParameters
@@ -394,9 +510,15 @@ class supervisedFit:
             lambda_l2_func=lambda x: self.lambda_l2[0]
         )
 
+        lossCalc.lambda_g.assign(self.lambda_g[-1])
+        lossCalc.lambda_s.assign(self.lambda_s[-1])
+        lossCalc.lambda_l2.assign(self.lambda_l2[-1])
+
         spectralFunction = model(correlator)
-        total_loss = lossCalc.total_loss(rho=spectralFunction, y_true = correlator, err=error)
-        return np.squeeze(spectralFunction), total_loss
+        comps = lossCalc.loss_components(rho=spectralFunction, y_true = correlator, err = error).numpy()
+        chi2 = float(lossCalc.custom_loss(Di(kernel, spectralFunction, del_omega), error, correlator))
+        losses = np.array([comps.sum(), chi2, comps[2], comps[3]], dtype=np.float64)
+        return np.squeeze(spectralFunction), losses
 
     def fitCorrelator(
             self, 
@@ -412,7 +534,8 @@ class supervisedFit:
             samples_per_epoch: int = 4 * 10**5,
             data_seed=None,
             return_eval: bool = False,
-            force_reinit: bool = False
+            force_reinit: bool = False,
+            make_plots: bool = True
             ) -> Tuple[np.ndarray, np.ndarray]:
 
         def eval_on_test_set(model, loss_calc, test_set):
@@ -518,6 +641,7 @@ class supervisedFit:
                 with open(sig_file, 'r') as f:
                     saved_sig = json.load(f)
                 diffs = []
+                current_sig = json.loads(json.dumps(checkpoint_signature, default=list))
                 for k in ("epochs","data_noise","errorWeighting","data_seed","samples_per_epoch","batch_size","learning_rate","finiteT_kernel","networkStructure", "extractedQuantity","Nt", "lambda_g", "lambda_s", "lambda_l2", "omega_shape"):
                     if saved_sig.get(k) != checkpoint_signature.get(k):
                         diffs.append((k, saved_sig.get(k), checkpoint_signature.get(k)))
@@ -538,6 +662,17 @@ class supervisedFit:
                 print("Initializing from scratch.", flush=True)
 
         completed_epochs = int(checkpoint_step.numpy())
+        loss_history_file = os.path.join(checkpoint_dir, "loss_history.npy")
+        training_loss_history = []
+        if completed_epochs > 0:
+            previous = np.full((completed_epochs, N_TRAIN_LOSS_COLUMNS), np.nan)
+            try:
+                saved = np.load(loss_history_file)
+                n_rows = min(len(saved), completed_epochs)
+                previous[:n_rows] = saved[:n_rows]
+            except Exception as e:
+                print(f"Warning: no stored loss history for the {completed_epochs} restored epochs ({e}); filled with NaN.", flush=True)
+            training_loss_history = list(previous)
         scheduled_epochs = 0
         for lambda_g, lambda_s, lambda_l2, epochs in zip(self.lambda_g, self.lambda_s, self.lambda_l2, self.epochs):
             scheduled_epochs_end = scheduled_epochs + epochs
@@ -572,6 +707,10 @@ class supervisedFit:
                     json.dump({k: _conv(v) for k, v in checkpoint_signature.items()}, f, sort_keys=True)
             except Exception as e:
                 print(f"Warning: failed to write checkpoint signature: {e}", flush=True)
+            try:
+                np.save(loss_history_file, np.array(training_loss_history))
+            except Exception as e:
+                print(f"Warning: failed to write loss history: {e}", flush=True)
             if verbose:
                 print("Saved checkpoint for step {}: {}".format(int(checkpoint_step), save_path), flush=True)
             scheduled_epochs = scheduled_epochs_end
@@ -588,6 +727,17 @@ class supervisedFit:
         spectralFunction = model(correlator)
         modelname = '{}_Nt{}_nbw{}_lg{}_ls{}_l2{}.keras'.format(self.networkStructure, Nt, n_bw_max, self.lambda_g[0], self.lambda_s[0], self.lambda_l2[0])
         model.save(modelname) # save the model
+
+        if make_plots:
+            try:
+                files = plot_network_performance(model, kernel, del_omega, omega, x, test_set, 
+                                                 extractedQuantity=extractedQuantity, 
+                                                 file_prefix= modelname[:-len('.keras')] + '_performance')
+                if verbose:
+                    print(f"Saved performance plots: " + ", ".join(files), flush=True)
+            except Exception as e:
+                print(f"Warning: failed to generate performance plots: {e}", flush=True)
+
         if return_eval:
             return np.squeeze(spectralFunction), training_loss_history, modelname, float(test_loss.numpy())
         return np.squeeze(spectralFunction), training_loss_history, modelname
@@ -774,7 +924,7 @@ class FitRunner:
         print("=" * 40, flush=True)
         print(messageString, flush=True)
         print("=" * 40, flush=True)
-        spectralFunction, total_loss = self.fitter.fit_known(
+        spectralFunction, losses = self.fitter.fit_known(
             self.x,
             self.error,
             fittedQuantity,
@@ -787,7 +937,7 @@ class FitRunner:
         if self.verbose:
             print("-" * 40, flush=True)
         results.append(np.squeeze(spectralFunction))
-        loss_histories.append(np.insert(np.array([]), 0, np.array(total_loss)))
+        loss_histories.append(losses)
     
     def run_fits(
             self
@@ -808,9 +958,9 @@ class FitRunner:
             model_name = self.run_fit(self.mean, "Fitting mean correlator", results, training_loss_histories)
             for i, corr in enumerate(self.correlators):
                 self.pred_res(corr, f"Fitting correlator sample {i + 1}/{n_correlators}", results, pred_loss_histories, model_name)
-        np.array(training_loss_histories)
-        np.array(pred_loss_histories)
-        return np.array(results), np.squeeze(training_loss_histories), np.squeeze(pred_loss_histories)
+        train_hist = np.asarray(training_loss_histories[0], dtype=float) if len(training_loss_histories) else np.empty((0, N_TRAIN_LOSS_COLUMNS))
+        pred_hist = np.asarray(pred_loss_histories, dtype=float).reshape(len(pred_loss_histories), -1)
+        return np.array(results), train_hist, pred_hist
 
     def calculate_mean_error(
             self, 
@@ -840,23 +990,41 @@ class FitRunner:
             writeData = np.column_stack((self.omega, mean, error, samples.T))
         else:
             writeData = np.column_stack((self.omega, mean))
+        os.makedirs(self.outputDir, exist_ok=True)
         np.savetxt(os.path.join(self.outputDir, self.outputFile), writeData, header=header)
         if self.parameterHandler.get_params()["saveParams"]:
             self.save_params(self.parameterHandler.get_params(), os.path.join(self.outputDir, self.outputFile + ".params"))
         if self.parameterHandler.get_params()["saveLossHistory"]:
-            self.save_loss_history(training_loss_history, os.path.join(self.outputDir, self.outputFile + ".trainloss.dat"))
-            self.save_loss_history(pred_loss_history, os.path.join(self.outputDir, self.outputFile + ".predloss.dat"))
+            self.save_training_loss_history(training_loss_history, os.path.join(self.outputDir, self.outputFile + ".trainloss.dat"))
+            self.save_pred_loss_history(pred_loss_history, os.path.join(self.outputDir, self.outputFile + ".predloss.dat"))
 
-    def save_loss_history(
+    def save_training_loss_history(
             self, 
-            loss_history: np.ndarray, 
+            history: np.ndarray, 
             outputFile: str
             ) -> None:
-        header = "mean_total_loss"
-        for i in range(len(loss_history[1:])):
-            header += f" sample_{i}_total_loss"
-        reshaped_loss_history = np.squeeze(loss_history)
-        np.savetxt(outputFile, reshaped_loss_history, header=header)
+        history = np.asarray(history, dtype=float).reshape(-1, N_TRAIN_LOSS_COLUMNS)
+        if len(history) == 0:
+            return   # nothing was trained (eval_model)
+        data = np.column_stack((np.arange(1, len(history) + 1), history))
+        header = "epoch total_loss rho_mse lambda_g_chi2 lambda_s_smooth lambda_l2_L2   (epoch means; weighted terms, total = sum of the four)"
+        np.savetxt(outputFile, data, header=header, fmt=["%d"] + ["%.8e"] * N_TRAIN_LOSS_COLUMNS)
+
+    def save_pred_loss_history(
+            self,
+            history: np.ndarray,
+            outputFile: str
+            ) -> None:
+        history = np.asarray(history, dtype=float).reshape(len(history), -1)
+        if len(history) == 0:
+            return
+        has_mean = bool(self.parameterHandler.get_params()["eval_model"])   # in eval mode the mean correlator is fitted first
+        labels = (["mean"] if has_mean else []) + [f"sample_{i}" for i in range(len(history) - int(has_mean))]
+        with open(outputFile, "w") as f:
+            f.write("# fit total_loss chi2 lambda_s_smooth lambda_l2_L2   (total = lambda_g*chi2 + the last two; chi2 is unweighted, w.r.t. the data error)\n")
+            for label, row in zip(labels, history):
+                f.write(label + " " + " ".join(f"{v:.8e}" for v in row) + "\n")
+
 
     def save_params(
             self, 
