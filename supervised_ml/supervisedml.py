@@ -391,7 +391,7 @@ def plot_network_performance(
             w_hi = max(w_hi, omega[np.nonzero(visible)[0][-1]] if visible.any() else omega[-1])
         w_hi = min(omega[-1], max(1.15 * w_hi, 0.1 * omega[-1]))
         fig = plt.figure(figsize =(16.5, 3.5*n), constrained_layout=True)
-        gs = fig.add_gridpec(n, 3, width_ratios=[1.25,1.25,1.0])
+        gs = fig.add_gridspec(n, 3, width_ratios=[1.25,1.25,1.0])
         for row, (p,i) in enumerate(zip(percentiles, picks)):
             case = "median case" if p == 50 else f"{p:g}th percentile of rho-MSE"
             ax = fig.add_subplot(gs[row, 0])
@@ -447,8 +447,6 @@ def plot_network_performance(
         f2 = f"{file_prefix}_summary.png"
         fig.savefig(f2, dpi=160, bbox_inches="tight"); plt.close(fig); written.append(f2)
     return written
-
-
 
 class supervisedFit:
     def __init__(
